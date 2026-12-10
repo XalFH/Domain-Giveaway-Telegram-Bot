@@ -30,8 +30,8 @@ from db import (
 from admin import register_admin_handlers, handle_admin_input, order_action_keyboard
 
 # ================= CONFIGURATION =================
-API_ID = int(os.environ.get("API_ID", "26724473"))
-API_HASH = os.environ.get("API_HASH", "7bc7d1f9b2f3d8e4a1c6b5e9d0f2a3b4")
+API_ID = int(os.environ.get("API_ID", ""))
+API_HASH = os.environ.get("API_HASH", "")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.environ.get("ADMIN", "8676822109"))
 PORT = int(os.environ.get("PORT", "8080"))
