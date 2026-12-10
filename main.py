@@ -1,6 +1,7 @@
 import os
 import re
 import asyncio
+import aiohttp
 from aiohttp import web
 from pyrogram import Client, filters
 from pyrogram.types import (
@@ -28,10 +29,10 @@ from db import (
 )
 from admin import register_admin_handlers, handle_admin_input, order_action_keyboard
 
-# ================= CONFIGURATION (Set via Render Environment Variables) =================
-API_ID = int(os.environ.get("API_ID", "2040"))
-API_HASH = os.environ.get("API_HASH", "b18441a1ff607e10a989891a5462e627")
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+# ================= CONFIGURATION =================
+API_ID = int(os.environ.get("API_ID", "26724473"))
+API_HASH = os.environ.get("API_HASH", "7bc7d1f9b2f3d8e4a1c6b5e9d0f2a3b4")
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 ADMIN_ID = int(os.environ.get("ADMIN", "8676822109"))
 PORT = int(os.environ.get("PORT", "8080"))
 
@@ -43,11 +44,13 @@ app = Client(
     api_id=API_ID,
     api_hash=API_HASH,
     bot_token=BOT_TOKEN,
+    in_memory=True,
 )
 
 register_admin_handlers(app, ADMIN_ID)
 
 USER_STATE = {}
+BOT_INFO = {"username": "starting...", "status": "initializing"}
 
 
 # ================= HELPER FUNCTIONS =================
@@ -136,7 +139,6 @@ async def send_welcome_screen(
 async def process_verified_user(
     client: Client, user_id: int, first_name: str, edit_msg: Message = None
 ):
-    """Credits referral coins ONLY after the referred user passes all FSub channels."""
     ref_result = await verify_and_reward_referral(user_id)
     if ref_result:
         referrer_id, reward_amt = ref_result
@@ -441,7 +443,6 @@ async def claim_confirm_submit_cb(client: Client, cb: CallbackQuery):
         USER_STATE.pop(user_id, None)
         return await cb.answer("Insufficient coins!", show_alert=True)
 
-    # Deduct coins & save order inside MongoDB `domain` database
     await update_user_coins(user_id, -event["coins"])
     order = await create_order(
         user_id=user_id,
@@ -466,7 +467,6 @@ async def claim_confirm_submit_cb(client: Client, cb: CallbackQuery):
         parse_mode=ParseMode.MARKDOWN,
     )
 
-    # Notify Admin with Approve / Already Taken / Wrong Email controls
     await client.send_message(
         chat_id=ADMIN_ID,
         text=(
@@ -536,7 +536,6 @@ async def private_message_router(client: Client, message: Message):
     state = USER_STATE[user_id]
     step = state["step"]
 
-    # --- Step 1: User enters Domain Provider Account Email ---
     if step == "awaiting_account":
         account_input = message.text.strip()
         if len(account_input) < 3:
@@ -558,7 +557,6 @@ async def private_message_router(client: Client, message: Message):
         )
         return
 
-    # --- Step 2: User enters Full Domain Name -> Show Confirmation Card ---
     if step == "awaiting_domain":
         domain = (
             message.text.strip()
@@ -615,7 +613,6 @@ async def private_message_router(client: Client, message: Message):
         )
         return
 
-    # --- Retry Domain Step (After Admin clicks "Already Taken") ---
     if step == "awaiting_retry_domain":
         new_domain = (
             message.text.strip()
@@ -667,9 +664,20 @@ async def private_message_router(client: Client, message: Message):
         )
 
 
-# ================= RENDER HEALTH CHECK SERVER =================
+# ================= STARTUP & WEB HEALTH CHECK =================
+async def clear_old_webhook():
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/deleteWebhook?drop_pending_updates=true"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url) as resp:
+                data = await resp.json()
+                print("Webhook cleanup:", data, flush=True)
+    except Exception as e:
+        print("Webhook cleanup error:", e, flush=True)
+
+
 async def health_check(request):
-    return web.Response(text="Domain Giveaway Bot Active!")
+    return web.json_response(BOT_INFO)
 
 
 async def start_services():
@@ -679,11 +687,21 @@ async def start_services():
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
-    print(f"Health server running on port {PORT}")
+    print(f"Health server running on port {PORT}", flush=True)
 
-    await app.start()
-    me = await app.get_me()
-    print(f"Bot running as @{me.username}")
+    await clear_old_webhook()
+
+    try:
+        await app.start()
+        me = await app.get_me()
+        BOT_INFO["username"] = f"@{me.username}"
+        BOT_INFO["status"] = "running"
+        print(f"Bot successfully connected as @{me.username}", flush=True)
+    except Exception as e:
+        BOT_INFO["status"] = f"error: {e}"
+        print(f"BOT START FAILED: {e}", flush=True)
+        raise
+
     await asyncio.Event().wait()
 
 
